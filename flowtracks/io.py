@@ -986,6 +986,35 @@ def load_trajectories(res_dir, first=None, last=None):
     return trajects, per_traject_adds
 
 
+def read_zarr_arrays(zarr_path, group="trajectories", arrays=("trajid", "time", "pos")):
+    """Read selected arrays from a structured Flowtracks/OpenPTV Zarr store.
+
+    Unlike :func:`read_zarr_trajectories`, this helper does not load velocity or
+    acceleration and does not construct ``Trajectory`` objects. It is intended
+    for array-oriented post-processing where the stored ``trajectories`` table
+    is already the desired representation.
+
+    ``group='trajectories'`` falls back to the root only for standalone
+    Flowtracks stores. Any other missing group is an error.
+    """
+    import zarr
+
+    root = zarr.open_group(str(zarr_path), mode="r")
+    if group in root:
+        target = root[group]
+    elif group == "trajectories":
+        target = root
+    else:
+        raise ValueError(
+            f"Requested Zarr group {group!r} is absent; available groups: {sorted(root.keys())}"
+        )
+    names = tuple(arrays)
+    missing = [name for name in names if name not in target]
+    if missing:
+        raise ValueError(f"Zarr source {group!r} lacks arrays: {missing}")
+    return {name: np.asarray(target[name]) for name in names}
+
+
 def read_zarr_trajectories(zarr_path, first=None, last=None, group="trajectories"):
     """
     Extract all trajectories from a Zarr store directory.
