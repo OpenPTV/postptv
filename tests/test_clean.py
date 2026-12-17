@@ -68,3 +68,31 @@ def test_clean_trajectories_stitches_a_broken_track_and_smooths():
     tr = out[0]
     assert (tr.time()[0], tr.time()[-1]) == (0, 59)  # the gap is bridged
     assert np.allclose(tr.velocity()[5:-5], step * fps, atol=2e-3)
+
+
+def test_split_jumps_drops_a_bad_point_and_splits():
+    from flowtracks.clean import split_jumps
+
+    t = np.arange(30)
+    p = np.outer(t, [0.015, 0.0, 0.0])
+    p[12, 1] += 0.008  # one point 8 mm off
+    tr = Trajectory(p, np.zeros_like(p), t, 7, accel=np.zeros_like(p))
+    out, ndrop = split_jumps([tr], 0.010)
+    assert ndrop == 1  # second difference 16 mm at the point, 8 mm at its neighbours
+    assert [len(o) for o in out] == [12, 17]
+    assert all(o.has_property("accel") for o in out)
+    assert split_jumps([tr], 0.020)[1] == 0
+
+
+def test_clean_with_jump_check_heals_a_bad_point_and_leaves_no_jump():
+    rng = np.random.default_rng(1)
+    fps = 10.0
+    t = np.arange(80)
+    pos = np.column_stack([0.015 * t, 0.0004 * t**2, np.zeros(80)]) + rng.normal(0, 2e-4, (80, 3))
+    pos[40, 2] += 0.03  # a 30 mm outlier
+    settings, _ = resolve_settings({"fps": fps, "jump_mm": 10.0, "stitch_fit_mm": 5.0,
+                                    "stitch_unique": True})
+    out = clean_trajectories(np.ones(80, int), t, pos, settings, log=None)
+    assert len(out) == 1 and len(out[0]) == 80
+    p = out[0].pos()
+    assert np.linalg.norm(p[2:] - 2 * p[1:-1] + p[:-2], axis=1).max() < 0.010
