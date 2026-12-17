@@ -122,7 +122,10 @@ the xr modules or `examples/` scripts; nothing is implemented twice here.
 ### Other modules
 
 - `stitching.py` — reconnects broken trajectory segments across short frame
-  gaps (linear-sum-assignment candidate matching).
+  gaps (linear-sum-assignment candidate matching). Optional joint-cubic fit
+  test (`fit_tol`) and unambiguous-only joins (`unique`), used by
+  `clean.py` through `stitch_fit_mm` / `stitch_unique`; `clean.split_jumps`
+  (`jump_mm`) cuts out points that still jump after cleaning.
 - `smoothing.py`, `interpolation.py` — trajectory smoothing and RBF/IDW
   interpolation onto grids.
 - `analysis.py`, `combine.py`, `pairs.py` — trajectory-level statistics and

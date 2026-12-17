@@ -180,3 +180,40 @@ class TestFastStitching(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+def _curve(trajid, frames, fps=10.0, shift=0.0):
+    """A particle on a parabola-in-time path (positions in m)."""
+    t = np.asarray(frames, dtype=float)
+    pos = np.column_stack([0.015 * t, 0.0005 * t**2 + shift, np.zeros_like(t)])
+    vel = np.column_stack([np.full_like(t, 0.015), 0.001 * t, np.zeros_like(t)]) * fps
+    return Trajectory(pos, vel, t, trajid)
+
+
+class TestJointCubicStitching(unittest.TestCase):
+    def test_true_join_on_a_curve_fills_the_gap_on_the_curve(self):
+        a, b = _curve(1, range(0, 10)), _curve(2, range(13, 25))
+        out = stitching.stitch_trajectories([a, b], fps=10.0, max_gap=3, max_distance=0.05,
+                                            max_vel_diff=0.5, fit_tol=1e-4)
+        self.assertEqual(len(out), 1)
+        np.testing.assert_allclose(out[0].pos(), _curve(0, range(25)).pos(), atol=1e-9)
+
+    def test_switch_to_a_neighbour_is_refused(self):
+        """B is another particle 30 mm off the path: extrapolation accepts it, the fit does not."""
+        a, b = _curve(1, range(0, 10)), _curve(2, range(12, 25), shift=0.03)
+        kw = dict(fps=10.0, max_gap=3, max_distance=0.05, max_vel_diff=0.5)
+        self.assertEqual(len(stitching.stitch_trajectories([a, b], **kw)), 1)
+        self.assertEqual(len(stitching.stitch_trajectories([a, b], fit_tol=0.004, **kw)), 2)
+
+    def test_short_pieces_are_not_joined_by_the_fit(self):
+        a, b = _curve(1, range(0, 3)), _curve(2, range(4, 20))
+        out = stitching.stitch_trajectories([a, b], fps=10.0, max_gap=3, max_distance=0.05,
+                                            max_vel_diff=0.5, fit_tol=1e-3)
+        self.assertEqual(len(out), 2)
+
+    def test_unique_leaves_an_ambiguous_end_apart(self):
+        a = _curve(1, range(0, 10))
+        b, c = _curve(2, range(11, 20)), _curve(3, range(11, 20), shift=0.0005)
+        kw = dict(fps=10.0, max_gap=3, max_distance=0.05, max_vel_diff=0.5, fit_tol=0.002)
+        self.assertEqual(len(stitching.stitch_trajectories([a, b, c], **kw)), 2)
+        self.assertEqual(len(stitching.stitch_trajectories([a, b, c], unique=True, **kw)), 3)
