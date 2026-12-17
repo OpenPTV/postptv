@@ -15,7 +15,17 @@ into smooth trajectories in one call, :func:`clean_trajectories`:
 4. smoothing, a first stitch (``gap1``, ``dist1``, ``vd1``), smoothing;
 5. a second kink split, smoothing, a second, tighter stitch (``gap2``,
    ``dist2``, ``vd2``);
-6. final smoothing (optionally a longer window for long trajectories).
+6. final smoothing (optionally a longer window for long trajectories);
+7. optional (``jump_mm`` > 0): points whose second difference
+   ``|x[i+1] - 2 x[i] + x[i-1]|`` is still above ``jump_mm`` are dropped and
+   their trajectory split there (:func:`split_jumps`); with
+   ``stitch_fit_mm`` > 0 the pieces are joined again where one cubic fits
+   both (a dropped bad point heals, a switch to another particle does not),
+   the joined ones are smoothed, and a last split removes any jump left.
+
+``stitch_fit_mm`` > 0 makes every stitch also pass the joint-cubic test of
+:func:`flowtracks.stitching.stitch_trajectories` (``fit_tol``), and
+``stitch_unique`` joins only unambiguous ends.
 
 Positions are in metres, so velocities are in m/s at the given frame rate.
 Every setting has a default in :data:`CLEAN_DEFAULTS`; ``fps`` has none on
@@ -56,6 +66,10 @@ CLEAN_DEFAULTS = dict(
     win_long=0,  # >0: final smoothing (win_long, order_long)
     order_long=3,  #   for tracks with >= len_long points
     len_long=25,
+    stitch_fit_mm=0.0,  # >0: a stitch must also fit one cubic through both pieces [mm]
+    stitch_fit_points=5,  #   points of each piece in that fit
+    stitch_unique=False,  # join only ends with a single candidate
+    jump_mm=0.0,  # >0: drop points with a second difference above this [mm], split
 )
 
 
@@ -157,6 +171,44 @@ def kink_split(trajs, max_deg, step_min, fresh_start=10_000_000):
     return out, ncuts
 
 
+def split_jumps(trajs, max_d2, fresh_start=30_000_000):
+    """Drop points whose second difference is above ``max_d2`` and split there.
+
+    The second difference ``|x[i+1] - 2 x[i] + x[i-1]|`` (position units) is
+    taken on consecutive frames only. A badly placed point makes it large at
+    the point and its two neighbours, a switch to another particle at the two
+    points around the switch; all of them are dropped. Every piece of a split
+    trajectory gets a fresh id counting from ``fresh_start``; pieces of one
+    point are dropped. Other per-point properties are sliced along.
+
+    Returns:
+    (trajectories, number of points dropped)
+    """
+    out, ndrop, nxt = [], 0, fresh_start
+    for tr in trajs:
+        t, p = np.asarray(tr.time()), tr.pos()
+        if len(t) < 3:
+            out.append(tr)
+            continue
+        d2 = np.zeros(len(t))
+        cons = (np.diff(t[:-1]) == 1) & (np.diff(t[1:]) == 1)
+        d2[1:-1] = np.where(cons, np.linalg.norm(p[2:] - 2 * p[1:-1] + p[:-2], axis=1), 0.0)
+        bad = d2 > max_d2
+        if not bad.any():
+            out.append(tr)
+            continue
+        ndrop += int(bad.sum())
+        props = {k: np.asarray(v) for k, v in tr.as_dict().items()
+                 if k not in ("pos", "velocity", "time", "trajid")}
+        keep = np.flatnonzero(~bad)
+        for seg in np.split(keep, np.flatnonzero(np.diff(keep) > 1) + 1):
+            if len(seg) >= 2:
+                out.append(Trajectory(p[seg], tr.velocity()[seg], t[seg], nxt,
+                                      **{k: v[seg] for k, v in props.items()}))
+                nxt += 1
+    return out, ndrop
+
+
 def clean_trajectories(trajid, time, pos, settings, log=print):
     """Run the cleaning chain (module docstring) on flat tracker output.
 
@@ -173,6 +225,12 @@ def clean_trajectories(trajid, time, pos, settings, log=print):
     fps, sgw, sgo = c["fps"], c["sg_window"], c["sg_order"]
     smooth_method = c.get("smooth_method", "spline")
     spline_lam = c.get("spline_lam", None)
+    fit_mm = c.get("stitch_fit_mm", 0.0)
+    fit = dict(
+        fit_tol=fit_mm * 1e-3 if fit_mm > 0 else None,
+        fit_points=c.get("stitch_fit_points", 5),
+        unique=bool(c.get("stitch_unique", False)),
+    )
 
     def _smooth(trajs, window=None, order=None):
         if smooth_method == "savitzky_golay":
@@ -202,7 +260,8 @@ def clean_trajectories(trajid, time, pos, settings, log=print):
     )
     s2 = _smooth(split)
     st = stitch_trajectories(
-        s2, fps=fps, max_gap=c["gap1"], max_distance=c["dist1"], max_vel_diff=c["vd1"]
+        s2, fps=fps, max_gap=c["gap1"], max_distance=c["dist1"], max_vel_diff=c["vd1"],
+        **fit,
     )
     s2b = _smooth(st)
     split2, _ = kink_split(
@@ -210,7 +269,8 @@ def clean_trajectories(trajid, time, pos, settings, log=print):
     )
     s2c = _smooth(split2)
     st2 = stitch_trajectories(
-        s2c, fps=fps, max_gap=c["gap2"], max_distance=c["dist2"], max_vel_diff=c["vd2"]
+        s2c, fps=fps, max_gap=c["gap2"], max_distance=c["dist2"], max_vel_diff=c["vd2"],
+        **fit,
     )
     if c["win_long"] > 0 and smooth_method == "savitzky_golay":
         short = [t for t in st2 if len(t) < c["len_long"]]
@@ -224,6 +284,23 @@ def clean_trajectories(trajid, time, pos, settings, log=print):
         )
     else:
         out = _smooth(st2)
+    if c.get("jump_mm", 0.0) > 0:
+        max_d2 = c["jump_mm"] * 1e-3
+        out, ndrop = split_jumps(out, max_d2)
+        nheal = 0
+        if fit["fit_tol"] is not None:
+            before = {id(t) for t in out}
+            st3 = stitch_trajectories(
+                out, fps=fps, max_gap=c["gap2"], max_distance=c["dist2"],
+                max_vel_diff=c["vd2"], **fit,
+            )
+            nheal = len(out) - len(st3)
+            out = [t for t in st3 if id(t) in before] + _smooth(
+                [t for t in st3 if id(t) not in before]
+            )
+            out, nlast = split_jumps(out, max_d2, fresh_start=40_000_000)
+            ndrop += nlast
+        log(f"jumps (> {c['jump_mm']} mm): {ndrop} points dropped, {nheal} pieces joined again")
     lens = np.array([len(t) for t in out]) if out else np.zeros(1, int)
     log(
         f"final: n={len(out)} joined1={len(s2) - len(st)} "

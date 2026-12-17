@@ -17,6 +17,9 @@ def stitch_trajectories(
     max_distance=5.0,
     max_vel_diff=10.0,
     dt=None,
+    fit_tol=None,
+    fit_points=5,
+    unique=False,
 ):
     """Stitch (relink) broken trajectory segments across short frame gaps.
 
@@ -36,6 +39,22 @@ def stitch_trajectories(
         Maximum magnitude of velocity difference between Track A end and Track B start.
     dt : float, optional
         Time step delta between consecutive frames. If None, derived as 1.0 / fps.
+    fit_tol : float, optional
+        None (default): the tests above decide. Otherwise a candidate join must
+        also fit one cubic in time through the last ``fit_points`` points of
+        Track A and the first ``fit_points`` of Track B with no point farther
+        than ``fit_tol`` (position units) from it; the gap is then filled from
+        that cubic and the fit's largest miss is the join's cost. Pieces with
+        fewer than 4 points are not joined. The velocity extrapolation of the
+        first test misses by more than the bubble spacing at gaps of a few
+        frames on curved paths; the joint fit does not, but at long gaps a
+        cubic also fits two different particles moving alike, so keep
+        ``max_gap`` short (2-3 frames) when particles are dense.
+    fit_points : int, optional
+        Points taken from each piece for the joint fit (default 5).
+    unique : bool, optional
+        True: join only when neither the end nor the start has another
+        candidate that passes the tests (ambiguous ends stay apart).
 
     Returns
     -------
@@ -49,6 +68,7 @@ def stitch_trajectories(
         return []
 
     active_trajs = list(trajs)
+    fits = {}
 
     while True:
         N = len(active_trajs)
@@ -123,6 +143,20 @@ def stitch_trajectories(
                         continue
                     candidates.append((gi, gj, float(dist[r, c] + 0.1 * vel_diff[r, c])))
 
+        if fit_tol is not None:
+            fits = {}
+            kept_c = []
+            for gi, gj, _c in candidates:
+                fit = _joint_cubic(active_trajs[gi], active_trajs[gj], fit_points)
+                if fit is not None and fit[0] <= fit_tol:
+                    fits[gi, gj] = fit
+                    kept_c.append((gi, gj, fit[0]))
+            candidates = kept_c
+        if unique and candidates:
+            n_end = np.bincount([i for i, _, _ in candidates], minlength=N)
+            n_start = np.bincount([j for _, j, _ in candidates], minlength=N)
+            candidates = [(i, j, c) for i, j, c in candidates if n_end[i] == 1 and n_start[j] == 1]
+
         if not candidates:
             break
 
@@ -180,7 +214,17 @@ def stitch_trajectories(
             t_start = tB[0]
             gap_count = int(round(t_start - t_end - 1))
 
-            if gap_count > 0:
+            if gap_count > 0 and (i, j) in fits:
+                gap_times = np.arange(t_end + 1, t_start)
+                _res, coef, centre = fits[i, j]
+                x = gap_times - centre
+                gap_pos = np.vander(x, 4) @ coef
+                gap_vel = np.vander(x, 3) @ (coef[:3] * np.array([[3.0], [2.0], [1.0]])) / dt
+                s = np.linspace(0, 1, gap_count + 2)[1:-1]  # for the other properties
+                merged_pos = np.concatenate([trA.pos(), gap_pos, trB.pos()], axis=0)
+                merged_vel = np.concatenate([trA.velocity(), gap_vel, trB.velocity()], axis=0)
+                merged_time = np.concatenate([tA, gap_times, tB], axis=0)
+            elif gap_count > 0:
                 gap_times = np.arange(t_end + 1, t_start)
                 p_end = trA.pos()[-1]
                 p_start = trB.pos()[0]
@@ -370,6 +414,27 @@ def stitch_trajectories_fast(
         active = new_active_trajs
 
     return active + passthrough
+
+
+def _joint_cubic(tr_a, tr_b, k):
+    """One cubic in time through the last k points of tr_a and the first k of tr_b.
+
+    Returns (largest distance of a point from the cubic, coefficients (4, d),
+    highest power first, in t - centre, centre) or None when a piece has fewer than
+    4 points.
+    """
+    ta = np.asarray(tr_a.time(), dtype=float)
+    tb = np.asarray(tr_b.time(), dtype=float)
+    ka, kb = min(k, len(ta)), min(k, len(tb))
+    if ka < 4 or kb < 4:
+        return None
+    t = np.concatenate([ta[-ka:], tb[:kb]])
+    p = np.concatenate([tr_a.pos()[-ka:], tr_b.pos()[:kb]], axis=0)
+    centre = 0.5 * (ta[-1] + tb[0])
+    a = np.vander(t - centre, 4)
+    coef = np.linalg.lstsq(a, p, rcond=None)[0]
+    miss = float(np.linalg.norm(a @ coef - p, axis=1).max())
+    return miss, coef, centre
 
 
 def _is_monotonic(traj):
