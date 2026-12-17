@@ -104,6 +104,38 @@ scene = ZarrScene("my_run.zarr")           # a Zarr-backed Scene
 ds = eulerian_grid(scene, grid_params, 0, 2)  # bin into an Eulerian grid
 ```
 
+## Cleaning tracker output, and joining without jumps
+
+`flowtracks.clean.clean_trajectories` turns raw linkage (trajectory id, frame,
+position per row) into smooth trajectories: repair, smoothing, kink split and
+two rounds of stitching across short gaps (the steps are listed in the module
+docstring; every setting has a default in `CLEAN_DEFAULTS`).
+
+When particles are dense, a stitch can join two different particles, and the
+track then jumps. Three settings, all off by default, make joining safer:
+
+| setting | what it does |
+|---|---|
+| `stitch_fit_mm` (e.g. 5) | a join must also fit one cubic in time through the last 5 points of one piece and the first 5 of the next, with no point farther than this many mm from it. The gap is filled from that cubic. (`stitch_trajectories(..., fit_tol=, fit_points=)`) |
+| `stitch_unique` (True) | join only when neither end has a second candidate; ambiguous ends stay apart (`stitch_trajectories(..., unique=True)`) |
+| `jump_mm` (e.g. 10) | at the end, points whose second difference `|x[i+1] - 2x[i] + x[i-1]|` is above this many mm are dropped and the trajectory is cut there (`split_jumps`). With `stitch_fit_mm` on, the pieces are joined again where one cubic fits both, so a single bad point heals and a switch to another particle does not |
+
+```python
+from flowtracks.clean import CLEAN_DEFAULTS, clean_trajectories
+
+settings = {**CLEAN_DEFAULTS, "fps": 10.0,
+            "stitch_fit_mm": 5.0, "stitch_unique": True, "jump_mm": 10.0}
+trajs = clean_trajectories(trajid, time, pos, settings)   # pos in metres
+```
+
+Measured on a dense bubble recording (two rigs, 10 fps): with these settings no
+point has a second difference above 10 mm (4,082 before). The other rig
+confirmed fewer wrong joins: 181 instead of 340 over 4-frame steps. Median
+length dropped by about 15 %, because ambiguous joins are no longer made. The
+fit test alone is not enough at long gaps: across 4 or more missing frames, a
+cubic also fits two neighbouring particles moving alike. So keep `stitch_unique`
+on with it, or keep the gaps short.
+
 Further narrative material (recipes, the math, the marimo story) lives in
 `docs/`:
 
