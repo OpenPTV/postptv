@@ -175,7 +175,7 @@ def test_pooled_analysis_needs_moments():
 
 
 def test_writer_groups_vectors_tensors_and_writes_bools(tmp_path):
-    import pyvista as pv
+    pv = pytest.importorskip("pyvista")  # optional (extra "vtk"); CI installs it
 
     ds = {"wp1": E.eulerian_grid(make_scene(14), GRID, 1, 200, moments=True, **KW)}
     out = E.run_pooled_analysis_ds(ds, _recipe(["wp1"]), min_count=2)
@@ -205,7 +205,7 @@ def test_cf_metadata_fills_in_but_never_overwrites(tmp_path):
 
 
 def test_writer_keep_nan(tmp_path):
-    import pyvista as pv
+    pv = pytest.importorskip("pyvista")  # optional (extra "vtk"); CI installs it
 
     ds = E.eulerian_grid(make_scene(16, n=200), GRID, 1, 200, moments=True,
                          **{**KW, "min_count": 5})
