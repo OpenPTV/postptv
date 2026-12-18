@@ -30,9 +30,10 @@ app = marimo.App(width="full")
 
 @app.cell
 def _():
+    import pathlib
+
     import marimo as mo
     import numpy as np
-    import pathlib
     import plotly.graph_objects as go
     import zarr
 
