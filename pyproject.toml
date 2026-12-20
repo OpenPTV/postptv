@@ -32,6 +32,7 @@ classifiers = [
 
 [project.scripts]
 postptv-combine = "flowtracks.combine:main"
+postptv-dual = "flowtracks.dual_analysis:main"
 
 [tool.setuptools_scm]
 # vX.Y.Z tag -> X.Y.Z; N commits after it -> X.Y.(Z+1).devN. No local

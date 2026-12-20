@@ -10,6 +10,7 @@ Created on Tue Feb  4 11:52:38 2014
 """
 
 import os
+import tempfile
 import unittest
 from configparser import ConfigParser
 
@@ -220,6 +221,92 @@ class MethodInterp(unittest.TestCase):
         interp.interpolate()
         interp.current_active_neighbs()
         # If we reached this line, we tested what we wanted.
+
+    def _random_scene(self, n=40, seed=0):
+        rng = np.random.default_rng(seed)
+        pos = rng.random((n, 3)) * 2 - 1
+        vel = rng.random((n, 3)) * 0.5 + 1.0
+        return pos, vel
+
+    def test_rbf_index_and_boolean_paths_agree(self):
+        """The lazy index-array path and the boolean-mask path must agree.
+
+        Regression: the index-array branch once treated the neighbour *indices*
+        as a boolean mask (``np.nonzero`` of them), so every point interpolated
+        from the same first few tracers and the whole field froze to one value.
+        """
+        pos, vel = self._random_scene()
+        nn = 7
+        dists_b, mask = interpolation.select_neighbs(pos, pos, num_neighbs=nn)
+        tdist = np.linalg.norm(pos[None, :, :] - pos[:, None, :], axis=2)
+        ref = interpolation.rbf_interp(
+            tdist, dists_b, mask, vel,
+            interpolation.rbf_kernel_width(tdist, None))
+
+        interp = interpolation.interpolant("rbf", num_neighbs=nn)
+        interp.set_scene(pos, pos, vel)
+        out = interp.interpolate()
+
+        self.assertEqual(out.shape, ref.shape)
+        np.testing.assert_allclose(out, ref, rtol=0, atol=1e-9)
+
+    def test_rbf_default_is_non_degenerate(self):
+        """The auto-scaled default must not freeze the field to a constant.
+
+        Regression: the old fixed ``epsilon=1e5`` collapsed the Gaussian for
+        O(1)-scale scenes, so every point read back (near-)the same value.
+        """
+        pos, vel = self._random_scene()
+        interp = interpolation.interpolant("rbf", num_neighbs=7)
+        interp.set_scene(pos, pos, vel)
+        out = interp.interpolate()
+        self.assertTrue(np.all(np.isfinite(out)))
+        self.assertGreater(out.std(axis=0).min(), 1e-3)
+        self.assertFalse(np.allclose(out, out[0], atol=1e-6))
+
+    def test_rbf_explicit_param_is_honoured(self):
+        """An explicit kernel width changes the answer vs the auto-scaled one."""
+        pos, vel = self._random_scene()
+        auto = interpolation.interpolant("rbf", num_neighbs=7)
+        auto.set_scene(pos, pos, vel)
+        out_auto = auto.interpolate()
+        fixed = interpolation.interpolant("rbf", num_neighbs=7, param=1e3)
+        fixed.set_scene(pos, pos, vel)
+        out_fixed = fixed.interpolate()
+        self.assertFalse(np.allclose(out_auto, out_fixed, atol=1e-6))
+
+    def test_rbf_kernel_width_auto_scales(self):
+        """The width is 1/(2 sigma^2) at the median spacing; explicit is kept."""
+        pos, _ = self._random_scene()
+        tdist = np.linalg.norm(pos[None, :, :] - pos[:, None, :], axis=2)
+        nn = np.median(np.min(np.where(tdist > 0, tdist, np.inf), axis=1))
+        np.testing.assert_allclose(
+            interpolation.rbf_kernel_width(tdist, None), 1.0 / (2.0 * nn * nn))
+        np.testing.assert_allclose(
+            interpolation.rbf_kernel_width(tdist, 3.0), 3.0)
+
+    def test_rbf_radius_handles_variable_neighbor_counts(self):
+        pos = np.array([[0., 0., 0.], [1., 0., 0.], [3., 0., 0.]])
+        data = np.arange(9, dtype=float).reshape(3, 3)
+        probes = np.array([[0.5, 0., 0.], [3.1, 0., 0.], [9., 0., 0.]])
+        interp = interpolation.interpolant("rbf", radius=0.75, param=1.)
+        interp.set_scene(pos, probes, data)
+
+        field = interp.interpolate()
+        np.testing.assert_allclose(field, interp(pos, probes, data))
+        np.testing.assert_allclose(field[1], np.exp(-0.01) * data[2])
+        self.assertTrue(np.isnan(field[2]).all())
+
+    def test_correlation_scene_uses_neighbor_indices(self):
+        pos = np.array([[0., 0., 0.], [1., 0., 0.], [3., 0., 0.]])
+        data = np.arange(9, dtype=float).reshape(3, 3)
+        probes = np.array([[0.5, 0., 0.], [2.8, 0., 0.]])
+        with tempfile.TemporaryDirectory() as directory:
+            path = os.path.join(directory, "correlation.npz")
+            np.savez(path, corrs=np.ones(2), bins=[0., 1.])
+            interp = interpolation.interpolant("corrfun", radius=0.75, param=path)
+            interp.set_scene(pos, probes, data)
+            np.testing.assert_allclose(interp.interpolate(), [data[:2].mean(0), data[2]])
 
 
 class RadiusInterp(unittest.TestCase):

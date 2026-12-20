@@ -38,11 +38,12 @@ uv run pytest
 | `flowtracks/lyapunov.py` | FTLE / FSLE / Eulerian FTLE / ridge extraction |
 | `flowtracks/vortex.py` | Vortex identification (Q-criterion, lambda2, enstrophy) |
 | `flowtracks/wall_shear.py` | Near-wall shear stress (TAWSS/OSI/RRT) |
+| `flowtracks/dual_analysis.py` | Dual-scene fluid-velocity analysis (per-particle fluid velocity + slip, xarray Dataset) |
 | `flowtracks/flux.py` | Vessel cross-section flow rate |
 | `flowtracks/nhist.py` | Normalized histograms |
 | `flowtracks/provenance.py` | Run provenance recording (runs in `run.zarr`) |
 | `flowtracks/writers.py` | ParaView export (PVD, VTP, VTI, VTR) |
-| `flowtracks/analysis.py` | Trajectory-level analysis helpers |
+| `flowtracks/analysis.py` | Legacy DualScene fluid-velocity analysis (inertial particle vs tracers); xarray re-expression in `dual_analysis.py` |
 | `flowtracks/format_docstrings.py` | Sphinx docstring formatting extension |
 
 ## Key concepts

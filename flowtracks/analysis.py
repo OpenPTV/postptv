@@ -13,7 +13,18 @@ as described in the base class documentation.
 There is one base class supplied here, :class:`FluidVelocitiesAnalyser`,
 which ties in the :mod:`flowtracks.interpolation` module for analysing the
 fluid velocity around a particle from its surrounding tracers.
+
+.. deprecated::
+    The imperative ``analysis()`` / :class:`FluidVelocitiesAnalyser` path is
+    superseded by the xarray re-expression in :mod:`flowtracks.dual_analysis`
+    (``fluid_velocity_analysis``, ``velocity_gradient_analysis``, ``run`` /
+    ``postptv-dual``). It is retained only as the equivalence oracle for that
+    module (see ``tests/test_analysis.py``); the ``DeprecationWarning`` it
+    emits on use is intentional. New code should import from
+    ``flowtracks.dual_analysis``.
 """
+
+import warnings
 
 import numpy as np
 
@@ -78,6 +89,12 @@ class FluidVelocitiesAnalyser(GeneralAnalyser):
         Arguments:
         interp - the Interpolant object to use for finding velocities.
         """
+        warnings.warn(
+            "FluidVelocitiesAnalyser is deprecated; use "
+            "flowtracks.dual_analysis.fluid_velocity_analysis (the xarray "
+            "re-expression). This class is retained as the equivalence oracle "
+            "for that module.",
+            DeprecationWarning, stacklevel=2)
         self._interp = interp
 
     def descr(self):
@@ -127,6 +144,12 @@ def analysis(scene, analysis_file, conf_file, analysers, frame_range=-1):
     frame_range - if -1 no adjustment is necessary, otherwise see
         :meth:`DualScene.iter_segments() <flowtracks.scene.DualScene.iter_segments>`
     """
+    warnings.warn(
+        "flowtracks.analysis.analysis is deprecated; use "
+        "flowtracks.dual_analysis (fluid_velocity_analysis / run, or the "
+        "postptv-dual CLI). It is retained as the equivalence oracle for that "
+        "module.",
+        DeprecationWarning, stacklevel=2)
     # Structure the output file:
     descr = [('trajid', int, 1), ('time', int, 1)]
     for analyser in analysers:

@@ -267,7 +267,7 @@ class Scene(object):
         arr = arr[order]
         bounds = np.flatnonzero(np.diff(arr['time'])) + 1
         groups = np.split(arr, bounds)
-        by_time = {int(g['time'][0]): g for g in groups}
+        by_time = {int(g['time'][0]): g for g in groups if len(g)}
         empty = arr[0:0]
 
         for t in range(self._first, self._last):
