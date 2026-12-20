@@ -17,7 +17,7 @@ import warnings
 from configparser import ConfigParser
 
 import numpy as np
-from scipy.spatial import cKDTree
+from scipy.spatial import cKDTree, distance
 
 
 def select_neighbs(tracer_pos, interp_points, radius=None, num_neighbs=None,
@@ -164,8 +164,8 @@ def corrfun_interp(dists, use_parts, data, corrs_hist, corrs_bins):
     Arguments:
     dists - (m,n) array, the distance of interpolation_point :math:`i=1...m`
         from tracer :math:`j=1...n`, for (row,col) (i,j) [m]
-    use_parts - (m,n) boolean array, whether tracer j is a neighbor of
-        particle i, same indexing as ``dists``.
+    use_parts - a boolean neighbor mask or an array of tracer indices with
+        the same shape as ``dists``. Invalid indices mark missing neighbors.
     data - (n,d) array, the d components of the data that is interpolated from,
         for each of n tracers.
     corrs_hist - the correlation function histogram, an array of b bins.
@@ -175,17 +175,83 @@ def corrfun_interp(dists, use_parts, data, corrs_hist, corrs_bins):
     vel_avg - an (m,3) array with the interpolated velocity at each
         interpolation point, [units of ``data``].
     """
-    weights = np.zeros(dists.shape + (data.shape[-1],))
-    weights[use_parts] = corrs_hist[
-        np.digitize(dists[use_parts].flatten(), corrs_bins) - 1]
+    if use_parts.dtype == np.bool_:
+        rows, slots = np.nonzero(use_parts)
+        neighbors = slots
+    else:
+        rows, slots = np.nonzero((use_parts >= 0) & (use_parts < len(data)))
+        neighbors = use_parts[rows, slots]
+    bins = np.digitize(dists[rows, slots], corrs_bins) - 1
+    weights = corrs_hist[bins]
+    if weights.ndim == 1:
+        weights = weights[:, None]
+    sums = np.zeros((len(dists), data.shape[-1]))
+    totals = np.zeros_like(sums)
+    np.add.at(sums, rows, weights * data[neighbors])
+    np.add.at(totals, rows, weights)
+    return np.divide(sums, totals, out=np.full_like(sums, np.nan),
+                     where=totals != 0)
 
-    vel_avg = (weights * data[None, ...]).sum(axis=1) / \
-        weights.sum(axis=1)
 
-    return vel_avg
+def _rbf_width(sigma, epsilon=None):
+    """
+    The Gaussian kernel width :math:`1/(2\\sigma^2)` for a spacing ``sigma``.
+
+    An explicit ``epsilon`` is returned unchanged; a positive finite spacing
+    gives a scale-matched width; otherwise a neutral ``1.0`` is returned.
+    """
+    if epsilon is not None:
+        return float(epsilon)
+    if sigma is None or not np.isfinite(sigma) or sigma <= 0:
+        return 1.0
+    return 1.0 / (2.0 * sigma * sigma)
 
 
-def rbf_interp(tracer_dists, dists, use_parts, data, epsilon=1e-2):
+def _rbf_field_width(tracer_pos):
+    """
+    Auto-scaled kernel width from the field *positions* (used by the off-scene
+    :meth:`GeneralInterpolant.__call__` path, which has positions but not the
+    pairwise distance matrix that :func:`rbf_kernel_width` consumes).
+    """
+    pos = np.atleast_2d(tracer_pos)
+    if pos.shape[0] < 2:
+        return 1.0
+    nn = cKDTree(pos).query(pos, k=2)[0][:, 1]
+    nn = nn[np.isfinite(nn) & (nn > 0)]
+    return _rbf_width(float(np.median(nn)) if nn.size else None)
+
+
+def rbf_kernel_width(tracer_dists, epsilon=None):
+    """
+    The effective Gaussian kernel width for RBF interpolation.
+
+    The kernel is :math:`\\exp(-\\epsilon d^2)`; ``epsilon`` is its inverse
+    squared scale. A fixed ``epsilon`` is only right for one data scale: too
+    large and every off-diagonal weight collapses to zero (the kernel becomes an
+    identity and the field reads back as the tracers themselves, with the
+    interpolation frozen to a near-constant); too small and the kernel smears the
+    whole field into one blob. When ``epsilon`` is None it is auto-scaled to the
+    local spacing of the field -- the median nearest-neighbour distance -- so the
+    kernel is O(1) at a typical spacing, which is the "very good" default.
+
+    Arguments:
+    tracer_dists - (n,n) array, the pairwise distances between the n tracers
+        (the diagonal, the self-distances, is ignored).
+    epsilon - an explicit inverse squared scale, or None to auto-scale.
+
+    Returns:
+    a positive float, the kernel width.
+    """
+    if epsilon is not None:
+        return float(epsilon)
+
+    d = np.where(tracer_dists > 0, tracer_dists, np.inf)
+    nn = np.min(d, axis=1, initial=np.inf)
+    nn = nn[np.isfinite(nn)]
+    return _rbf_width(float(np.median(nn)) if nn.size else None)
+
+
+def rbf_interp(tracer_dists, dists, use_parts, data, epsilon=None):
     """
     Radial-basis interpolation [3] for each particle, from all neighbours
     selected by caller. The difference from inv_dist_interp is that the
@@ -196,14 +262,17 @@ def rbf_interp(tracer_dists, dists, use_parts, data, epsilon=1e-2):
         tracer :math:`j=1...n`, for (row,col) (i,j) [m]
     dists - (m,n) array, the distance from interpolation point
         :math:`i=1...m` to tracer j. [m]
-    use_parts - (m,n) boolean array, True where tracer :math:`j=1...n` is a
-        neighbour of interpolation point :math:`i=1...m`.
+    use_parts - a boolean neighbor mask or an array of tracer indices with
+        the same shape as ``dists``. Invalid indices mark missing neighbors.
     data - (n,d) array, the d components of the data for each of n tracers.
+    epsilon - the inverse squared kernel scale, or None to auto-scale it to the
+        field spacing (see :func:`rbf_kernel_width`).
 
     Returns:
     vel_interp - an (m,3) array with the interpolated velocity at the position
         of each particle, [m/s].
     """
+    epsilon = rbf_kernel_width(tracer_dists, epsilon)
     kernel = np.exp(-tracer_dists**2 * epsilon)
 
     k_per_row = use_parts.sum(axis=1)
@@ -211,8 +280,9 @@ def rbf_interp(tracer_dists, dists, use_parts, data, epsilon=1e-2):
     # When ``use_parts`` is a boolean mask with the same fixed number of
     # neighbours per point, solve all neighbour systems at once (numpy
     # broadcasts the leading dimensions). If it is an index array (as passed by
-    # the lazy scene machinery) we keep the original per-point loop, which
-    # relies on np.nonzero() of the indices.
+    # the lazy scene machinery), keep a per-point loop that reads the neighbour
+    # indices straight from the array (a slot equal to the point count is the
+    # "missing neighbour" sentinel and is dropped).
     is_mask = (use_parts.dtype == np.bool_)
 
     if is_mask and k_per_row.shape[0] > 0 \
@@ -228,14 +298,22 @@ def rbf_interp(tracer_dists, dists, use_parts, data, epsilon=1e-2):
         rbf_chosen = np.exp(-chosen_dists**2 * epsilon)
         return np.sum(rbf_chosen[..., None] * coeffs_stack, axis=1)
     else:
-        coeffs = np.zeros(dists.shape + (data.shape[-1],))
+        # Rows with different numbers of neighbours need individual solves.
+        n = data.shape[0]
+        vel_interp = np.full(dists.shape[:-1] + (data.shape[-1],), np.nan)
         for pix in range(dists.shape[0]):
-            neighbs = np.nonzero(use_parts[pix])[0]
-            K = kernel[np.ix_(neighbs, neighbs)]
-            coeffs[pix, neighbs] = np.linalg.solve(K, data[neighbs])
-
-        rbf = np.exp(-dists**2 * epsilon)
-        vel_interp = np.sum(rbf[..., None] * coeffs, axis=1)
+            slots = use_parts[pix]
+            if is_mask:
+                col = nbrs = np.flatnonzero(slots)
+            else:
+                col = np.flatnonzero((slots < n) & (slots >= 0))
+                nbrs = slots[col]
+            if nbrs.size == 0:
+                continue
+            K = kernel[np.ix_(nbrs, nbrs)]
+            coeffs = np.linalg.solve(K, data[nbrs])
+            w = np.exp(-dists[pix, col] ** 2 * epsilon)
+            vel_interp[pix] = np.sum(w[:, None] * coeffs, axis=0)
         return vel_interp
 
 
@@ -254,7 +332,8 @@ def interpolant(method, num_neighbs=None, radius=None, param=None):
         uses 4 neighbours for 'inv' method, and 7 for 'rbf', unless
         ``radius`` is not None, then ``neighbs`` is ignored.
     param - the parameter adjusting the interpolation method. For IDW it is
-        the inverse power (default 1), for rbf it is epsilon (default 1e5).
+        the inverse power (default 1). For RBF it is epsilon (automatically
+        scaled to tracer spacing when omitted).
     """
     if method == 'inv':
         return InverseDistanceWeighter(num_neighbs, radius, param)
@@ -282,16 +361,20 @@ class GeneralInterpolant(object):
             uses 4 neighbours for 'inv' method, and 7 for 'rbf', unless
             ``radius`` is not None, then ``neighbs`` is ignored.
         param - the parameter adjusting the interpolation method. For IDW it is
-            the inverse power (default 1), for rbf it is epsilon (default 1e5).
+            the inverse power (default 1), for rbf it is epsilon (the inverse
+            squared kernel scale; None auto-scales it to the field spacing, see
+            :func:`rbf_kernel_width`).
         """
+        self._radius_only = radius is not None and num_neighbs is None
         if method == 'subclass':
             pass
 
         elif method == 'rbf':
             if num_neighbs is None:
                 num_neighbs = 7
-            if param is None:
-                param = 1e5
+            # ``param`` (the Gaussian kernel width) is left as None when not
+            # given, so it auto-scales to the field spacing instead of a fixed
+            # value that only fits one data scale.
 
         elif method == 'corrfun':
             if num_neighbs is None:
@@ -447,18 +530,22 @@ class GeneralInterpolant(object):
         use_part - (m,k) array, the respective indices. Missing neighbours are
             represented by the total number of data points.
         """
+        count = self._neighbs
+        if self._radius_only:
+            counts = self.__field_tree.query_ball_point(
+                interp_pts, self._radius, return_length=True)
+            count = max(1, counts.max(initial=0))
         dists, active_neighbs = self.__field_tree.query(
-            interp_pts, self._neighbs + 1, distance_upper_bound=self._upb)
-        keep = dists > 0.
-
+            interp_pts, count + (2 if comp is not None else 1),
+            distance_upper_bound=self._upb)
+        excluded = dists == 0.
         if comp is not None:
-            keep &= active_neighbs != comp[:, None]
-
-        keep[np.all(keep, axis=1), -1] = False
-        dists = dists[keep].reshape(-1, self._neighbs)
-        active_neighbs = active_neighbs[keep].reshape(-1, self._neighbs)
-
-        return dists, active_neighbs
+            excluded |= active_neighbs == comp[:, None]
+        active_neighbs[excluded] = self.__tracers.shape[0]
+        dists[excluded] = np.inf
+        order = np.argsort(dists, axis=1, kind='stable')[:, :count]
+        return (np.take_along_axis(dists, order, axis=1),
+                np.take_along_axis(active_neighbs, order, axis=1))
 
     def _forego_laziness(self):
         """
@@ -471,16 +558,14 @@ class GeneralInterpolant(object):
             self.__interp_pts, self.__comp)
 
         self.__has_data = self.__active_neighbs < self.__tracers.shape[0]
-        matched_pos = np.empty(
+        rows, slots = np.nonzero(self.__has_data)
+        self.__rel_pos = np.zeros(
             self.__active_neighbs.shape + (self.__tracers.shape[1],))
-        matched_pos[self.__has_data] = \
-            self.__tracers[self.__active_neighbs[self.__has_data]]
-        self.__rel_pos = matched_pos - self.__interp_pts[:, None, :]
+        self.__rel_pos[rows, slots] = (
+            self.__tracers[self.__active_neighbs[rows, slots]] - self.__interp_pts[rows])
 
         if self._method == 'rbf':
-            self.__tracer_dists, _ = _select_neighbs_dense(
-                self.__tracers, self.__tracers, self._radius, self._neighbs,
-                self.__comp)
+            self.__tracer_dists = distance.cdist(self.__tracers, self.__tracers)
 
     def current_relative_positions(self):
         """
@@ -509,8 +594,8 @@ class GeneralInterpolant(object):
         Calculate or retrieve cache of data in (m,k,d) structure.
         """
         if self.__matched_data is None:
-            self.__matched_data = np.empty(
-                self.__active_neighbs.shape + (self.__tracers.shape[1],))
+            self.__matched_data = np.zeros(
+                self.__active_neighbs.shape + (self.__data.shape[-1],))
             self.__matched_data[self.__has_data] = \
                 self.__data[self.__active_neighbs[self.__has_data]]
         return self.__matched_data
@@ -607,6 +692,9 @@ class GeneralInterpolant(object):
                                           companionship)
 
         if self._method == 'rbf':
+            epsilon = self._par
+            if epsilon is None:
+                epsilon = _rbf_field_width(tracer_pos)
             is_mask = (use_parts.dtype == np.bool_)
             k_per_row = use_parts.sum(axis=1) if is_mask else np.array([])
             if is_mask and k_per_row.shape[0] > 0 \
@@ -617,17 +705,16 @@ class GeneralInterpolant(object):
                 p_nbrs = tracer_pos[nbrs]
                 delta = p_nbrs[:, :, None, :] - p_nbrs[:, None, :, :]
                 dists_sq = np.sum(delta * delta, axis=-1)
-                K_stack = np.exp(-dists_sq * self._par)
+                K_stack = np.exp(-dists_sq * epsilon)
                 data_stack = data[nbrs]
                 coeffs_stack = np.linalg.solve(K_stack, data_stack)
 
                 chosen_dists = dists[rows[:, None], nbrs]
-                rbf_chosen = np.exp(-chosen_dists**2 * self._par)
+                rbf_chosen = np.exp(-chosen_dists**2 * epsilon)
                 return np.sum(rbf_chosen[..., None] * coeffs_stack, axis=1)
 
-            tracer_dists = _select_neighbs_dense(tracer_pos, tracer_pos,
-                self._radius, self._neighbs, companionship)[0]
-            return rbf_interp(tracer_dists, dists, use_parts, data, self._par)
+            tracer_dists = distance.cdist(tracer_pos, tracer_pos)
+            return rbf_interp(tracer_dists, dists, use_parts, data, epsilon)
 
         elif self._method == 'corrfun':
             return corrfun_interp(dists, use_parts, data,
@@ -656,15 +743,19 @@ class GeneralInterpolant(object):
         if local_interp is None:
             local_interp = self.interpolate()
 
-        ret = np.empty((self.__interp_pts.shape[0], 3, 3))
-        ret[:,:,0] = self(self.__tracers,
-            self.__interp_pts + np.r_[eps,0,0], self.__data)
-        ret[:,:,1] = self(self.__tracers,
-            self.__interp_pts + np.r_[0,eps,0], self.__data)
-        ret[:,:,2] = self(self.__tracers,
-            self.__interp_pts + np.r_[0,0,eps], self.__data)
-        ret = (ret - local_interp[:,:,None]) / eps
-        return ret
+        if self.__active_neighbs is None:
+            self._forego_laziness()
+        shifted = []
+        for offset in np.eye(3) * eps:
+            dists, neighbors = self._select_neighbs(self.__interp_pts + offset, self.__comp)
+            if self._method == 'rbf':
+                values = rbf_interp(self.__tracer_dists, dists, neighbors,
+                                    self.__data, self._par)
+            else:
+                values = corrfun_interp(dists, neighbors, self.__data,
+                                        self._corrs, self._bins)
+            shifted.append(values)
+        return (np.stack(shifted, axis=-1) - local_interp[..., None]) / eps
 
     def neighb_dists(self, tracer_pos, interp_points, companionship=None):
         """
@@ -709,9 +800,21 @@ class GeneralInterpolant(object):
         """
         if not cfg.has_section("Interpolant"):
             cfg.add_section("Interpolant")
-        cfg.set('Interpolant', 'radius', str(self.radius()))
-        cfg.set('Interpolant', 'num_neighbs', str(self.num_neighbs()))
-        cfg.set('Interpolant', 'param', str(self._par))
+        if self._radius is None:
+            cfg.remove_option('Interpolant', 'radius')
+        else:
+            cfg.set('Interpolant', 'radius', str(self._radius))
+        if self._radius_only:
+            cfg.remove_option('Interpolant', 'num_neighbs')
+        else:
+            cfg.set('Interpolant', 'num_neighbs', str(self.num_neighbs()))
+        # A None param (the rbf auto-scaled width) is not persisted: on
+        # readback the constructor re-derives it from the field, so there is
+        # nothing meaningful to write.
+        if self._par is None:
+            cfg.remove_option('Interpolant', 'param')
+        else:
+            cfg.set('Interpolant', 'param', str(self._par))
         cfg.set('Interpolant', 'method', self._method)
 
 class InverseDistanceWeighter(GeneralInterpolant):
@@ -731,6 +834,7 @@ class InverseDistanceWeighter(GeneralInterpolant):
             closest ``neighbs``.
         param - the inverse power of distance to use (default 1).
         """
+        radius_only = radius is not None and num_neighbs is None
         # Defaults:
         if num_neighbs is None:
             num_neighbs = 4
@@ -740,6 +844,7 @@ class InverseDistanceWeighter(GeneralInterpolant):
         GeneralInterpolant.__init__(
             self, 'subclass', num_neighbs, radius, param)
         self._method = 'inv'
+        self._radius_only = radius_only
 
     def weights(self, dists, use_parts, unused_marker=None):
         """
@@ -782,7 +887,7 @@ class InverseDistanceWeighter(GeneralInterpolant):
 
         self._forego_laziness()
         self.__weights = self.weights(self.current_dists(),
-            self.current_active_neighbs())
+            self.current_active_neighbs(), unused_marker=len(self.field_positions()))
 
     def trim_points(self, which):
         """
@@ -804,8 +909,10 @@ class InverseDistanceWeighter(GeneralInterpolant):
             of k nearest neighbours of each of m interpolation points.
         data - an (m,k,d) array, for n data points to interpolate from.
         """
-        return (weights[...,None] * data).sum(axis=1) \
-            / weights.sum(axis=1)[:,None]
+        total = weights.sum(axis=1)[:, None]
+        weighted = (weights[..., None] * data).sum(axis=1)
+        return np.divide(weighted, total, out=np.full_like(weighted, np.nan),
+                         where=total != 0)
 
     def __call__(self, tracer_pos, interp_points, data, companionship=None):
         """
@@ -880,12 +987,13 @@ class InverseDistanceWeighter(GeneralInterpolant):
             matched_data = self._ensure_matched_data()
         else:
             data = self.current_data()
-            matched_data = np.empty(act_neighbs.shape + (data.shape[1],))
+            matched_data = np.zeros(act_neighbs.shape + (data.shape[1],))
             has_data = act_neighbs < data.shape[0]
             matched_data[has_data] = data[act_neighbs[has_data]]
 
         if act_neighbs is not self.current_active_neighbs():
-            weights = self.weights(self.current_dists(), act_neighbs)
+            weights = self.weights(self.current_dists(), act_neighbs,
+                                   unused_marker=len(self.field_positions()))
         else:
             weights = self.__weights
         return self._apply_weights(weights, matched_data)
@@ -917,12 +1025,12 @@ class InverseDistanceWeighter(GeneralInterpolant):
         der_inv_dists[use_parts == self.field_positions().shape[0]] = 0.
 
         vel_diffs = (matched_data - local_interp[:,None,:]) # m x k x d
-        jac = self._par/self.__weights.sum(
-                axis=1, keepdims=True)[:,None,None, 0] \
-            * np.sum(der_inv_dists[...,None,None]*rel_pos[:,:,None,:]*\
-                   vel_diffs[...,None], axis=1)
-
-        return jac
+        numerator = self._par * np.sum(
+            der_inv_dists[..., None, None] * rel_pos[:, :, None, :]
+            * vel_diffs[..., None], axis=1)
+        total = self.__weights.sum(axis=1)[:, None, None]
+        return np.divide(numerator, total, out=np.full_like(numerator, np.nan),
+                         where=total != 0)
 
 def read_interpolant(conf_fname):
     """
@@ -943,7 +1051,9 @@ def read_interpolant(conf_fname):
         kwds['num_neighbs'] = parser.getint('Interpolant', 'num_neighbs')
     if parser.has_option('Interpolant', 'radius'):
         kwds['radius'] = parser.getfloat('Interpolant', 'radius')
+    method = parser.get('Interpolant', 'method')
     if parser.has_option('Interpolant', 'param'):
-        kwds['param'] = parser.getfloat('Interpolant', 'param')
+        param = parser.get('Interpolant', 'param')
+        kwds['param'] = param if method == 'corrfun' else float(param)
 
-    return interpolant(parser.get('Interpolant', 'method'), **kwds)
+    return interpolant(method, **kwds)
