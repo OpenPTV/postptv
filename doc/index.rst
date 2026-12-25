@@ -37,6 +37,7 @@ exports results as Zarr and ParaView (VTK) files.
    smoothing
    interpolation
    graphics
+   flow3d
    pairs
    sequence
    lyapunov

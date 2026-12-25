@@ -33,7 +33,7 @@ jobs:
       - name: Test and lint
         run: |
           python -m pip install --upgrade pip
-          python -m pip install pytest ruff tables vtk pyvista scikit-image
+          python -m pip install pytest ruff tables vtk pyvista imageio imageio-ffmpeg scikit-image
           python -m pip install -e .
           pytest -q
           ruff check .

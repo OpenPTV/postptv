@@ -130,6 +130,8 @@ the xr modules or `examples/` scripts; nothing is implemented twice here.
   interpolation onto grids.
 - `analysis.py`, `combine.py`, `pairs.py` — trajectory-level statistics and
   multi-run combination.
+- `flow3d.py` — the 3D window (PyVista) over a series written by
+  `writers.write_eulerian_series`; command `postptv-flow3d`.
 - `writers.py`, `graphics.py`, `nhist.py` — visualization/export helpers
   (ParaView export goes through `writers.write_eulerian_series` /
   `write_trajectories_vtp`; the legacy `vtk_export.py` module is removed).
