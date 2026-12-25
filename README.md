@@ -97,7 +97,7 @@ plotter.screenshot("openptv_tracks.png", window_size=(900, 600))
 `postptv-flow3d vtk_output/` opens a window over the grid files written by
 `flowtracks.writers.write_eulerian_series`: streamlines, arrows, speed and
 turbulent energy in a plane, phase by phase (needs `flowtracks[vtk]`).
-`--record flow.mp4` films the whole session; the key `m` starts and stops a film.
+The key `m` starts and stops a film of the window; `--record flow.mp4` names it.
 
 ## Quick start
 

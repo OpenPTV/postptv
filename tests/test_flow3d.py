@@ -107,8 +107,43 @@ def test_a_film_keeps_each_picture_for_its_time(tmp_path, monkeypatch):
 
 
 def test_a_film_never_replaces_a_file(tmp_path):
-    (tmp_path / "a.mp4").write_text("mine")
-    with pytest.raises(ValueError, match="exists already"):
-        flow3d.Recorder(Window(), tmp_path / "a.mp4")
+    first = tmp_path.resolve() / "a.mp4"
+    assert flow3d.film_path(first) == first
+    first.write_text("mine")
+    assert flow3d.film_path(first).name == "a_2.mp4"
     with pytest.raises(ValueError, match="must be an .mp4"):
-        flow3d.Recorder(Window(), tmp_path / "a.avi")
+        flow3d.film_path(tmp_path / "a.avi")
+    with pytest.raises(ValueError, match="no folder"):
+        flow3d.film_path(tmp_path / "none" / "a.mp4")
+
+
+def test_only_the_key_m_starts_and_stops_a_film(tmp_path, monkeypatch):
+    class Film:
+        def __init__(self, window, path):
+            self.path = path
+            films.append("start")
+
+        def stop(self):
+            films.append("stop")
+            return self.path
+
+    films = []
+    write(tmp_path)
+    viewer = flow3d.FlowViewer(flow3d.load_series(tmp_path), off_screen=True)
+    monkeypatch.setattr(flow3d, "Recorder", Film)
+    monkeypatch.setattr(viewer.plot, "add_slider_widget", lambda *a, **k: None)
+    monkeypatch.setattr(viewer.plot, "render", lambda *a, **k: None)
+    keys = {}
+    monkeypatch.setattr(viewer.plot, "add_key_event", keys.__setitem__)
+
+    def user():
+        assert films == []  # opening the window films nothing
+        keys["m"]()
+        assert films == ["start"]
+        keys["m"]()
+        assert films == ["start", "stop"]
+        keys["m"]()  # and closes the window while filming
+
+    monkeypatch.setattr(viewer.plot, "show", user)
+    viewer.open(record=tmp_path / "a.mp4")
+    assert films == ["start", "stop"] * 2

@@ -9,8 +9,8 @@ shows streamlines, arrows, or speed and turbulent energy in a plane::
     postptv-flow3d vtk_output/
     postptv-flow3d vtk_output/ --record flow.mp4
 
-The second one films everything you do in the window until it closes; the key
-``m`` starts and stops a film at any time. From Python::
+In the window, the key ``m`` starts a film of what you do there, and stops it.
+``--record`` only names the film. From Python::
 
     from flowtracks.flow3d import FlowViewer, load_series
     FlowViewer(load_series("vtk_output")).open()
@@ -93,6 +93,24 @@ def load_series(folder) -> list:
     return steps
 
 
+def film_path(name=None) -> Path:
+    """A free ``.mp4`` path: ``name``, or ``name_2`` ... when it exists already.
+
+    Without a name: the date and time, in the current folder.
+    """
+    path = Path(name or time.strftime("flow3d_%Y%m%d_%H%M%S.mp4"))
+    path = path.expanduser().resolve()
+    if path.suffix.lower() != ".mp4":
+        raise ValueError(f"the film must be an .mp4 file, not {path.name}")
+    if not path.parent.is_dir():
+        raise ValueError(f"there is no folder {path.parent}")
+    free, n = path, 1
+    while free.exists():
+        n += 1
+        free = path.with_stem(f"{path.stem}_{n}")
+    return free
+
+
 class Recorder:
     """Film a render window into an ``.mp4`` in real time, until :meth:`stop`.
 
@@ -103,14 +121,8 @@ class Recorder:
 
     FPS = 25
 
-    def __init__(self, window, path, width=1280):
-        self.path = Path(path).expanduser().resolve()
-        if self.path.suffix.lower() != ".mp4":
-            raise ValueError(f"the film must be an .mp4 file, not {self.path.name}")
-        if self.path.exists():
-            raise ValueError(f"{self.path} exists already")
-        if not self.path.parent.is_dir():
-            raise ValueError(f"there is no folder {self.path.parent}")
+    def __init__(self, window, path=None, width=1280):
+        self.path = film_path(path)
         try:
             import imageio.v2 as imageio
             import imageio_ffmpeg  # noqa: F401
@@ -199,7 +211,7 @@ class FlowViewer:
         import pyvista as pv
 
         self.steps, self.step, self.mode = steps, 0, "lines"
-        self.recorder = None
+        self.recorder, self.film = None, None
         ok = np.array([s["ok"] > 0 for s in steps])
         inside = steps[0].points[ok.any(axis=0)]
         self.centre = inside.mean(axis=0)
@@ -298,8 +310,8 @@ class FlowViewer:
             self.mode = mode
             self.show()
 
-    def record(self, path):
-        """Start filming the window into ``path`` (``.mp4``)."""
+    def record(self, path=None):
+        """Start filming the window into ``path`` (see :func:`film_path`)."""
         self.recorder = Recorder(self.plot.render_window, path)
         self.plot.render_window.SetWindowName("RECORDING - m stops")
         print(f"recording to {self.recorder.path}")
@@ -321,15 +333,17 @@ class FlowViewer:
             self.show()
             return
         try:
-            self.record(time.strftime("flow3d_%Y%m%d_%H%M%S.mp4"))
+            self.record(self.film)
         except ValueError as e:
             print(f"cannot record: {e}")
 
     def open(self, record=None):
         """Open the window with its slider and keys; returns when closed.
 
-        ``record``: film the whole session into this ``.mp4`` file.
+        The key ``m`` starts and stops a film; ``record`` is its name.
         """
+        film_path(record)  # a wrong name is said now, not at the first ``m``
+        self.film = record
         p = self.plot
         slider = None
         if len(self.steps) > 1:
@@ -357,8 +371,6 @@ class FlowViewer:
         p.add_key_event("b", lambda: move(-1))
         p.add_key_event("m", self._movie_key)
         self.show()
-        if record:
-            self.record(record)
         try:
             p.show()
         finally:
@@ -366,7 +378,7 @@ class FlowViewer:
 
 
 def view(folder, record=None):
-    """Show the series in ``folder``; ``record`` films it (see ``FlowViewer.open``)."""
+    """Show the series in ``folder``; ``record`` names the film that ``m`` makes."""
     steps = load_series(folder)
     print(f"{len(steps)} steps with data. Keys: {HELP}")
     FlowViewer(steps, window_size=(1300, 950)).open(record)
@@ -382,7 +394,7 @@ def main(argv=None):
     )
     parser.add_argument("folder", help="Folder with the .vti or .vtr series.")
     parser.add_argument(
-        "--record", metavar="FILE.mp4", help="Film the session until the window closes."
+        "--record", metavar="FILE.mp4", help="Name of the film that the key m starts and stops."
     )
     args = parser.parse_args(argv)
     try:
