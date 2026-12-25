@@ -42,6 +42,7 @@ uv run pytest
 | `flowtracks/flux.py` | Vessel cross-section flow rate |
 | `flowtracks/nhist.py` | Normalized histograms |
 | `flowtracks/provenance.py` | Run provenance recording (runs in `run.zarr`) |
+| `flowtracks/flow3d.py` | 3D window over an averaged flow series (`postptv-flow3d`) |
 | `flowtracks/writers.py` | ParaView export (PVD, VTP, VTI, VTR) |
 | `flowtracks/analysis.py` | Legacy DualScene fluid-velocity analysis (inertial particle vs tracers); xarray re-expression in `dual_analysis.py` |
 | `flowtracks/format_docstrings.py` | Sphinx docstring formatting extension |

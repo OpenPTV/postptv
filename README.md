@@ -92,6 +92,15 @@ plot_trajectories_3d("openptv_run.zarr", trajids=sel, context=2000,
 plotter.screenshot("openptv_tracks.png", window_size=(900, 600))
 ```
 
+## Averaged flow in 3D
+
+`postptv-flow3d vtk_output/` opens a window over the grid files written by
+`flowtracks.writers.write_eulerian_series`: streamlines, arrows, speed and
+turbulent energy in a plane, phase by phase (needs `flowtracks[vtk]`).
+The key `m` starts and stops a film of the window; `--record flow.mp4` names it.
+See [the guide](https://openptv.github.io/postptv/flow3d.html), and
+[`examples/flow3d_demo.py`](examples/flow3d_demo.py) to try it without data.
+
 ## Quick start
 
 ```python
@@ -164,7 +173,7 @@ under the **GNU GPL v3.0** (see `LICENSE.txt`). Newer modules — the Zarr
 backend and the xarray post-processing track and the related BSD-3-Clause
 modules (`zarr_scene`, `eulerian`, `phase_average`, `pipeline`, `combine`,
 `stitching`, `repair`, `writers`, `provenance`, `vortex`, `wall_shear`,
-`flux`, `nhist`, `clean`, `merge`) — are **BSD-3-Clause**
+`flux`, `nhist`, `clean`, `merge`, `flow3d`) — are **BSD-3-Clause**
 (see `LICENSES/BSD-3-Clause.txt`). Every module states its license in an
 SPDX header at the top of the file. The package as a whole combines both, so
 a distributed `flowtracks` follows GPL-3.0 terms; the BSD modules are

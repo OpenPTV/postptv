@@ -37,6 +37,7 @@ exports results as Zarr and ParaView (VTK) files.
    smoothing
    interpolation
    graphics
+   flow3d
    pairs
    sequence
    lyapunov
@@ -76,7 +77,8 @@ Requires Python ≥ 3.11. For development, clone the repository and run
    ds = eulerian_grid("data/my_run.zarr", grid_params, 0, 1)
 
 The :doc:`pipeline` page describes the full xarray-based pipeline; the
-:doc:`writers` page covers export to ParaView.
+:doc:`writers` page covers export to ParaView. The :doc:`flow3d` page shows an
+averaged flow in a 3D window and records films of it.
 
 Two backend families
 ====================

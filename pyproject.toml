@@ -33,6 +33,7 @@ classifiers = [
 [project.scripts]
 postptv-combine = "flowtracks.combine:main"
 postptv-dual = "flowtracks.dual_analysis:main"
+postptv-flow3d = "flowtracks.flow3d:main"
 
 [tool.setuptools_scm]
 # vX.Y.Z tag -> X.Y.Z; N commits after it -> X.Y.(Z+1).devN. No local
@@ -45,9 +46,10 @@ local_scheme = "no-local-version"
 # flowtracks/flux.py centerline() (3D skeleton of the fluid domain).
 # Import-guarded at call time; the rest of flowtracks.flux needs nothing extra.
 flux = ["scikit-image"]
-# flowtracks/writers.py (pyvista-based .vtp/.vti/.vtr/.pvd ParaView export).
+# flowtracks/writers.py (pyvista-based .vtp/.vti/.vtr/.pvd ParaView export)
+# and flowtracks/flow3d.py (the 3D window; imageio* only for its films).
 # Import-guarded at call time, so this is a convenience installer.
-vtk = ["vtk", "pyvista"]
+vtk = ["vtk", "pyvista", "imageio", "imageio-ffmpeg"]
 # flowtracks/io.py legacy NPZ/HDF5 scene reader (pytables-based).
 legacy-io = ["tables"]
 # eulerian.save_netcdf / save_dataset("*.nc"): optional NetCDF output. Zarr
