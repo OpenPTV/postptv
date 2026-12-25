@@ -98,6 +98,8 @@ plotter.screenshot("openptv_tracks.png", window_size=(900, 600))
 `flowtracks.writers.write_eulerian_series`: streamlines, arrows, speed and
 turbulent energy in a plane, phase by phase (needs `flowtracks[vtk]`).
 The key `m` starts and stops a film of the window; `--record flow.mp4` names it.
+See [the guide](https://openptv.github.io/postptv/flow3d.html), and
+[`examples/flow3d_demo.py`](examples/flow3d_demo.py) to try it without data.
 
 ## Quick start
 

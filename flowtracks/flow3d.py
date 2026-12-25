@@ -4,16 +4,9 @@
 
 Reads the ``.vti``/``.vtr`` series that
 :func:`flowtracks.writers.write_eulerian_series` writes (grid in metres) and
-shows streamlines, arrows, or speed and turbulent energy in a plane::
-
-    postptv-flow3d vtk_output/
-    postptv-flow3d vtk_output/ --record flow.mp4
-
-In the window, the key ``m`` starts a film of what you do there, and stops it.
-``--record`` only names the film. From Python::
-
-    from flowtracks.flow3d import FlowViewer, load_series
-    FlowViewer(load_series("vtk_output")).open()
+shows streamlines, arrows, or speed and turbulent energy in a plane. In the
+window, the key ``m`` starts and stops a film. Call :func:`view`, or run
+``postptv-flow3d FOLDER``. The guide is ``doc/flow3d.rst``.
 """
 
 import logging

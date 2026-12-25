@@ -15,10 +15,10 @@ def write(folder, keep_nan=True, stretch=False, tke="TKE"):
     x, y, z = (0.002 * (np.arange(n) - (n - 1) / 2) for n in (14, 16, 10))
     if stretch:
         z = z * (1 + 20 * abs(z))
-    Z, Y, X = np.meshgrid(z, y, x, indexing="ij")
+    X, Y, Z = np.meshgrid(x, y, z, indexing="ij")
     inside = (np.hypot(X, Y) < 0.011) & (abs(Z) < 0.006)
     keep = np.stack([inside, np.zeros_like(inside), inside])
-    dims = ("phase", "z", "y", "x")
+    dims = ("phase", "x", "y", "z")
 
     def var(a, units):
         return (dims, np.where(keep, a, np.nan), {"units": units})
@@ -30,7 +30,7 @@ def write(folder, keep_nan=True, stretch=False, tke="TKE"):
             "w_ins_mean": var(0.01 + 0 * X, "m s-1"),
             tke: var(np.hypot(X, Y), "J m-3"),
         },
-        coords={"phase": range(3), "z": z, "y": y, "x": x},
+        coords={"phase": range(3), "x": x, "y": y, "z": z},
     )
     write_eulerian_series(ds, folder, keep_nan=keep_nan)
     return int(inside.sum())
@@ -45,6 +45,10 @@ def test_load_leaves_out_empty_steps_and_cells(tmp_path, keep_nan, stretch):
     assert [s.user_dict["name"] for s in steps] == ["phase 0000", "phase 0002"]
     assert steps[0]["ok"].sum() == n
     assert np.ptp(steps[0].points[:, 0]) == pytest.approx(26)  # mm
+    has = steps[0]["ok"] > 0  # the swirl is where, and turns as, it was written
+    px, py, _ = steps[0].points[has].T
+    np.testing.assert_allclose(steps[0]["velocity"][has, 0], -0.05 * py, atol=1e-6)
+    np.testing.assert_allclose(steps[0]["velocity"][has, 1], 0.05 * px, atol=1e-6)
     assert steps[0].user_dict["units"] == {"speed": "m s-1", "turbulence": "J m-3"}
 
 
